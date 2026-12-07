@@ -68,6 +68,7 @@ def attempt(name, path, arm, seed, limit):
         mounts += ["-v",f"{root}/verifier/src/wheelgap:/runtime/wheelgap:ro"]
     uid=f"{os.getuid()}:{os.getgid()}"
     events=[]
+    client=None
     with model(seed):
         cmd("docker","run","-d","--name","project","--network","private",*guard,"--user",uid,"--read-only",
             *mounts,*env,"target","sleep","3600",stdout=subprocess.DEVNULL)
@@ -102,7 +103,7 @@ def attempt(name, path, arm, seed, limit):
             a={}
         actions.append(a if isinstance(a,dict) else {})
     result={"run":name,"seed":seed,"status":status,"seconds":elapsed,"turns":len(events),"model_api_usd":0,
-            "changed":changed,"actions":actions,"token_input":sum(e["usage"].get("prompt_tokens",0) for e in events),
+            "changed":changed,"actions":actions,"mcp_calls":client.calls if client is not None else [],"token_input":sum(e["usage"].get("prompt_tokens",0) for e in events),
             "token_output":sum(e["usage"].get("completion_tokens",0) for e in events)}
     (out/(name+".json")).write_text(json.dumps(result,indent=2)+"\n")
     print("BENCH_ARM",json.dumps({k:v for k,v in result.items() if k!="actions"}),flush=True)

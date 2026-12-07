@@ -35,8 +35,11 @@ def allowed(argv):
     return argv[0] in {"pytest",".venv/bin/pytest"}
 
 class MCP:
-    def __init__(self):
-        self.p = subprocess.Popen(["docker","exec","-i","project","env","PYTHONPATH=/runtime","python","-m","wheelgap.mcp"],
+    def __init__(self, command=None):
+        self.calls = []
+        if command is None:
+            command = ["docker","exec","-i","project","env","PYTHONPATH=/runtime","python","-m","wheelgap.mcp"]
+        self.p = subprocess.Popen(command,
                                   stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
         self.n = 0
         self.call("initialize", {"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"packaging-bench","version":"1"}})
@@ -76,12 +79,23 @@ def tool(action, mcp, timeout):
             raise ValueError("Use an allowed packaging or Python test command as an argv array.")
         args=["docker","exec","project",*argv]
         data=None
-    elif mcp and kind in {"describe","mcp"}:
-        name=action["name"]
-        if kind=="describe":
-            return json.dumps(mcp.tools[name]["inputSchema"])
-        reply=mcp.call("tools/call",{"name":name,"arguments":action.get("arguments",{})})
-        return "\n".join(x.get("text","") for x in reply.get("content",[]) if x.get("type")=="text")
+    elif mcp and kind == "describe":
+        return json.dumps(mcp.tools[action["name"]]["inputSchema"])
+    elif mcp and (kind == "mcp" or kind in mcp.tools):
+        if kind == "mcp":
+            name, arguments = action["name"], action.get("arguments", {})
+        else:
+            name = kind
+            arguments = {k: v for k, v in action.items() if k != "action"}
+        call = {"name": name, "isError": None}
+        mcp.calls.append(call)
+        try:
+            reply = mcp.call("tools/call", {"name": name, "arguments": arguments})
+        except ValueError as error:
+            call.update(isError=True, protocol_error=str(error))
+            raise
+        call["isError"] = bool(reply.get("isError", False))
+        return "\n".join(x.get("text", "") for x in reply.get("content", []) if x.get("type") == "text")
     else:
         raise ValueError("unknown action")
     try:

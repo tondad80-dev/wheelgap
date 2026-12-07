@@ -1,7 +1,7 @@
-name: Stronger-agent trials for vlrggapi
+name: Stronger-agent trials with MCP dispatch
 on:
   push:
-    branches: [bench/899-14b-trials]
+    branches: [bench/899-14b-dispatch]
 permissions: {}
 env:
   VERIFIER: 26e0ad934a560d19e9a7f5544bd87f9506febd66
@@ -27,6 +27,12 @@ jobs:
       - name: Check target tools and run the unrelated edit-and-test exercise
         run: |
           bash controller/setup.sh
+          git init -q verifier
+          git -C verifier fetch -q --depth=1 https://github.com/wheelgap/wheelgap.git "$VERIFIER"
+          git -C verifier checkout -q FETCH_HEAD -- src/wheelgap
+          docker run -d --name project --network private --cap-drop=ALL --security-opt=no-new-privileges --read-only --tmpfs /tmp -v "$PWD/verifier/src/wheelgap:/runtime/wheelgap:ro" target sleep 180
+          python3 controller/check_dispatch.py
+          docker rm -f project
           python3 controller/pair.py calibrate
       - name: Retain the calibration
         if: always()
