@@ -52,6 +52,8 @@ The run in [#987](https://github.com/wheelgap/wheelgap/pull/987) doesn't measure
 
 A run that measures wheelgap needs an agent and model that people use for this work, and an allowlist that lets both arms run the install.
 
+The [14B follow-up](cases/vlrggapi-232/qwen-14b.md) uses the same case and deadlines on native ARM64 with the production install available to both arms.
+
 ## Reference observations
 
 The install command was `uv sync --locked --no-dev --no-install-project` on the same CPython 3.15.0 ARM64 Alpine target throughout.
