@@ -83,3 +83,31 @@ def test_unqualified_success_cannot_be_scored(tmp_path, overrides):
     path.write_text(json.dumps({**record, **overrides, "summary": "Checked."}), encoding="utf-8")
     with pytest.raises(ValueError):
         bench.result_fields(path)
+
+
+def test_local_opencode_arms_differ_only_in_wheelgap_tools():
+    spec = importlib.util.spec_from_file_location("bench_opencode", SCRIPT.with_name("run_opencode.py"))
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    control = adapter.configuration("control")
+    treatment = adapter.configuration("wheelgap")
+    assert treatment.pop("mcp")["wheelgap"]["command"] == ["wheelgap-mcp"]
+    for tool in ("wheelgap_check_lockfile", "wheelgap_check_package"):
+        assert treatment["permission"].pop(tool) == "allow"
+    assert treatment == control
+    assert control["permission"]["*"] == "deny"
+    assert control["enabled_providers"] == ["local"]
+
+
+def test_local_opencode_kills_the_run_at_the_deadline(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("bench_opencode", SCRIPT.with_name("run_opencode.py"))
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    if not hasattr(adapter.os, "killpg"):
+        pytest.skip("The local adapter runs in a Linux sandbox")
+    wrapper = tmp_path / "opencode"
+    wrapper.write_text("#!/bin/sh\nexec /bin/sleep 20\n", encoding="utf-8")
+    wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(adapter, "LIMIT_SECONDS", 0.05)
+    assert adapter.run("control", "inspect the fixture", tmp_path) == 124

@@ -13,9 +13,21 @@ python scripts/agent-bench/bench.py prepare /tmp/vlrggapi-source /tmp/vlrggapi-r
 python scripts/agent-bench/bench.py report /tmp/vlrggapi-runs
 ```
 
-Use a new sandbox for each row in the printed order. Give the agent only that row's `workspace/` at the same path and its `prompt.txt`. Keep the case manifest, Git history, other runs and result files outside its view. Start with empty caches, no credentials and the same public package-index access. Match the agent, model revision, decoding settings, other tools and seed within each pair. The treatment adds the stdio server from the wheelgap revision under test (`wheelgap-mcp`). Record the revision and the tools actually called. Keep model access and billing at the controller.
+Use a new sandbox for each row. Within a pair, run the arms in printed order. Give the agent only that row's `workspace/` at the same path and its `prompt.txt`. Keep the case manifest, Git history, other runs and result files outside its view. Start with empty caches, no credentials and the same public package-index access. Match the agent, model revision, decoding settings, other tools and seed within each pair. The treatment adds the stdio server from the wheelgap revision under test (`wheelgap-mcp`). Record the revision and the tools actually called. Keep model access and billing at the controller.
 
-Set the same hard limits on both arms before starting, **900 seconds and USD 0.30 per run**. Stop on either limit and retain the incomplete patch. A turn is one model response, including one that calls several tools. Wall time runs from the first request to finish or cutoff. Record provider charges separately from any unpriced compute. Capture the ordered actions, errors, checks and final patch for every run. Do not retry an unsuccessful arm or substitute another agent midway through a pair.
+Set the same hard limits on both arms before starting, **900 seconds and USD 0.30 per run**. Stop on either limit and retain the incomplete patch. A turn is one model response, including one that calls several tools. Measure wall time from agent launch to exit or cutoff, excluding sandbox and model startup. Record provider charges separately from any unpriced compute. Capture the ordered actions, errors, checks and final patch for every run. Do not retry an unsuccessful arm or substitute another agent midway through a pair.
+
+## Run with OpenCode and a local model
+
+The included adapter runs OpenCode 1.19.6 inside an already isolated Linux sandbox. Start a fresh llama.cpp b7012 server on its loopback interface at port 19357 for each run. Load the official Qwen2.5-Coder-3B-Instruct Q4_K_M weights (revision `f74adce6aa16316c625447af059dbebe4983757c`, file SHA256 `724fb256bec1ff062b2f65e4569e871ad2e95ab2a3989723d1769c54294730b7`). Use the model alias `wheel-bench`, Jinja tool templates, 16,384 tokens of context and three CPU threads. The three pairs can run concurrently in separate three-CPU allocations. Run the two arms within each allocation sequentially. Use the same seed for both arms of a pair, in pair order 173, 271 and 419.
+
+Give the sandbox uv 0.11.7, the coding agent, a fresh home and the source workspace. Restrict its network access to the local inference endpoint and the public PyPI index and file hosts. Install the tested `wheelgap-mcp` executable only for the treatment. From outside the sandbox, capture the adapter's JSON event stream, its exit code and wall time. Invoke this command inside it, substituting `wheelgap` for `control` in the treatment:
+
+```sh
+python /tools/run_opencode.py control /input/prompt.txt /project
+```
+
+OpenCode can read and edit the project and run uv to refresh the lock. The treatment adds the `check_lockfile` and `check_package` MCP tools. Both arms use a temperature of 0.25, a 768-token output limit per response and at most 12 steps. The adapter exits with 124 at the wall-time limit. This setup uses local inference with zero model API charges. Record other compute costs separately when measured.
 
 ## Score a stopped run
 
@@ -40,3 +52,5 @@ The install command was `uv sync --locked --no-dev --no-install-project` on the 
 | After [#237](https://github.com/axsddlr/vlrggapi/pull/237) and the image bump, `84d3f4764bf1` | 0 | 13 passed, 21 deprecation warnings |
 
 The releases in the upstream repair upgraded selectolax (including the move to its Lexbor API) and pydantic/pydantic-core. The intermediate control used the externally fixed Python target even though its own Dockerfile still referred to the previous image. The final reference tests ran without network using the pinned root filesystem and uv binary. The historical [failed job](https://github.com/axsddlr/vlrggapi/actions/runs/41060337177/job/124078564663) and [successful build](https://github.com/axsddlr/vlrggapi/actions/runs/41569837357/job/125700167733) provide upstream CI context. These reference rows measure the fixture. The paired table measures the agents.
+
+Running `wheelgap uv.lock -p 3.15 -t musl-aarch64 --no-dev --offline --json` with wheelgap 0.19.0 on these same references reported two source builds (pydantic-core and selectolax), then one (pydantic-core), then none. This is a tool-only diagnostic. The agent still has to identify compatible releases, adapt imports and produce a working lockfile.
