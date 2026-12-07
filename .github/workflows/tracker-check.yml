@@ -1,3 +1,4 @@
+# Source: wheelgap/tracker .github/workflows/check.yml, Git blob 1c033c375384598903683fd8528b7e578960841b.
 name: Tracker 322 candidate checks
 
 # Runs the offline tests for scripts/ and a syntax check of the site on every pull request,
