@@ -1,36 +1,43 @@
+"""Reapply each retained patch and invoke the independent ARM64 verifier."""
+import hashlib
 import importlib.util
 import json
-import pathlib
+from pathlib import Path
 import subprocess
 import tempfile
 
-root=pathlib.Path.cwd()
-source=root/'upstream'
-bench_file=root/'verifier/scripts/agent-bench/bench.py'
-spec=importlib.util.spec_from_file_location('bench',bench_file)
-bench=importlib.util.module_from_spec(spec);spec.loader.exec_module(bench)
-for path in sorted((root/'submissions').rglob('*.json')):
-    result=json.loads(path.read_text())
-    patch=path.with_suffix('.patch')
-    with tempfile.TemporaryDirectory() as td:
-        target=pathlib.Path(td)
-        if patch.stat().st_size==0:
-            verification="unchanged failing source"; passed=False
-        else:
-            bench.export_source(source,bench.CASE['start'],target)
-            subprocess.run(['git','-C',target,'init','-q'],check=True)
-            applied=subprocess.run(['git','-C',target,'apply','--whitespace=nowarn',patch.resolve()],capture_output=True,text=True)
-            if applied.returncode:
-                verification="patch application failed: "+applied.stderr[-450:];passed=False
-            else:
-                verified=subprocess.run(['python3',bench_file,'verify',target],capture_output=True,text=True,timeout=420)
-                passed=verified.returncode==0
-                lines=[s for s in (verified.stdout+'\n'+verified.stderr).splitlines() if
-                       'passed' in s or 'ailed to build' in s or 'rror:' in s or 'changed:' in s]
-                verification=' / '.join(s[:230] for s in lines[-4:]) or str(verified.returncode)
-        grade={'run':result['run'],'target_pass':passed,'verification':verification}
-        print('BENCH_GRADE',json.dumps(grade),flush=True)
-expected={f"{i}-{arm}" for i in range(1,4) for arm in ("control","wheelgap")}
-observed={p.stem for p in (root/'submissions').rglob('*.json')}
-if observed != expected:
-    raise SystemExit("Missing or unexpected run summaries: "+str(sorted(observed ^ expected)))
+root=Path.cwd()
+bench_file=root/"verifier/scripts/agent-bench/bench.py"
+spec=importlib.util.spec_from_file_location("bench",bench_file)
+bench=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bench)
+packet=root/"submissions"
+grade_dir=root/"graded"
+grade_dir.mkdir(exist_ok=True)
+missing=[]
+for name in bench.schedule():
+    record=packet/(name+".json")
+    patch=packet/(name+".patch")
+    if not record.is_file() or not patch.is_file():
+        missing.append(name)
+        continue
+    arm=json.loads(record.read_text())
+    grade={"run":name,"agent_status":arm["status"],"fixed":False,"patch_sha256":hashlib.sha256(patch.read_bytes()).hexdigest()}
+    if not patch.stat().st_size:
+        grade["verification"]="Unchanged known-failing starting tree"
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            work=Path(tmp)
+            bench.export_source(root/"upstream",bench.CASE["start_tree"],work)
+            subprocess.run(["git","init","-q",work],check=True)
+            apply=subprocess.run(["git","-C",work,"apply","--whitespace=nowarn",patch.resolve()],capture_output=True,text=True)
+            if apply.returncode:
+                raise RuntimeError(f"unreplayable patch {name}: {apply.stderr}")
+            with (grade_dir/(name+".log")).open("w") as log:
+                done=subprocess.run(["python3",bench_file,"verify",work],stdout=log,stderr=subprocess.STDOUT,timeout=600)
+            grade["fixed"]=done.returncode==0
+            grade["verification"]="Locked install and 13 protected tests passed" if done.returncode==0 else f"Verifier exit {done.returncode}; see {name}.log"
+    (grade_dir/(name+".json")).write_text(json.dumps(grade,indent=2)+"\n")
+    print("BENCH_GRADE",json.dumps(grade),flush=True)
+if missing:
+    raise SystemExit("Missing attempts: "+", ".join(missing))

@@ -1,61 +1,73 @@
-name: Paired OpenCode trials for vlrggapi
-
+name: Stronger-agent trials for vlrggapi
 on:
   push:
-    branches:
-      - bench/899-hosted-trials
-
+    branches: [bench/899-14b-trials]
 permissions: {}
-
 env:
-  VERIFIER: ba8dcb13598020afe87569723ebeb5d492e3f7af
-  START: 3c85851454e18eb70a73822133c40e6b62c639c0
-
+  VERIFIER: 26e0ad934a560d19e9a7f5544bd87f9506febd66
 jobs:
+  calibrate:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - name: Fetch the public controller
+        run: |
+          git init -q controller
+          git -C controller fetch -q --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git -C controller checkout -q FETCH_HEAD -- .
+      - name: Build the pinned CPU inference server
+        run: |
+          git init -q engine
+          git -C engine fetch -q --depth=1 https://github.com/ggml-org/llama.cpp.git 85234a4b3aa1084147995a07c12ebcce6310dd9e
+          git -C engine checkout -q --detach FETCH_HEAD
+          cmake -S engine -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=ON
+          cmake --build build --target llama-server -j4 > build.log || { tail -100 build.log; exit 1; }
+          cp build/bin/llama-server .
+          ./llama-server --version
+      - name: Check target tools and run the unrelated edit-and-test exercise
+        run: |
+          bash controller/setup.sh
+          python3 controller/pair.py calibrate
+      - name: Retain the calibration
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: calibration
+          path: out/
+          if-no-files-found: warn
+      - name: Share the tested ARM64 executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: llama-server
+          path: llama-server
   pair:
-    name: Pair ${{ matrix.pair }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 42
+    needs: calibrate
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 48
     strategy:
       fail-fast: false
       matrix:
         pair: [1, 2, 3]
     steps:
-      - name: Fetch pinned public sources
-        shell: bash
+      - name: Fetch the pinned public controller and source
         run: |
-          set -euo pipefail
           git init -q controller
           git -C controller fetch -q --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
           git -C controller checkout -q FETCH_HEAD -- .
-          git init -q verifier
-          git -C verifier fetch -q --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$VERIFIER"
-          git -C verifier checkout -q FETCH_HEAD -- scripts/agent-bench src/wheelgap
-          git init -q upstream
-          git -C upstream fetch -q --depth=1 https://github.com/axsddlr/vlrggapi.git "$START"
+          bash controller/public-source.sh
           python3 verifier/scripts/agent-bench/bench.py prepare upstream runs
-      - name: Verify the local inference stack and prepare the isolated network
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 controller/fetch-tools.py
-          cp controller/Dockerfile kit/Dockerfile
-          cp controller/pypi_proxy.py verifier/scripts/agent-bench/run_opencode.py kit/bin/
-          docker build --quiet -t agent-lab kit
-          docker network create --internal private
-          docker run -d --name packages --cap-drop=ALL --security-opt=no-new-privileges \
-            --read-only --pids-limit=128 agent-lab python3 /tools/pypi_proxy.py
-          docker network connect --alias packages private packages
-          docker run --rm --network private --cap-drop=ALL --read-only \
-            -e HTTPS_PROXY=http://packages:3128 agent-lab python3 -c \
-            "import urllib.request; print('PyPI relay', urllib.request.urlopen('https://pypi.org/pypi/packaging/json', timeout=20).status)"
-          docker run --rm --network private --cap-drop=ALL --read-only agent-lab python3 -c \
-            "import socket; s=socket.socket(); s.settimeout(2); assert s.connect_ex(('1.1.1.1',443)) != 0"
-      - name: Run both arms in fresh sandboxes
+      - name: Fetch the calibrated executable
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: llama-server
+          path: .
+      - name: Check tools and run both fresh sessions
         env:
           PAIR: ${{ matrix.pair }}
-        run: python3 controller/pair.py "$PAIR"
-      - name: Retain every completed run and patch
+        run: |
+          bash controller/setup.sh
+          python3 controller/pair.py "$PAIR"
+      - name: Preserve both transcripts, patches and event counts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -63,29 +75,28 @@ jobs:
           path: out/
           if-no-files-found: warn
   grade:
-    name: Verify agent patches on ARM64
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    if: ${{ always() && needs.pair.result != 'skipped' }}
     needs: pair
-    if: always()
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 65
     steps:
       - name: Fetch the independent verifier and baseline
-        shell: bash
         run: |
-          set -euo pipefail
           git init -q controller
           git -C controller fetch -q --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
-          git -C controller checkout -q FETCH_HEAD -- grade.py
-          git init -q verifier
-          git -C verifier fetch -q --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$VERIFIER"
-          git -C verifier checkout -q FETCH_HEAD -- scripts/agent-bench
-          git init -q upstream
-          git -C upstream fetch -q --depth=1 https://github.com/axsddlr/vlrggapi.git "$START"
-      - name: Fetch all recorded attempts
+          git -C controller checkout -q FETCH_HEAD -- grade.py public-source.sh
+          bash controller/public-source.sh
+      - name: Fetch all attempts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: paired-*
           path: submissions
           merge-multiple: true
-      - name: Grade the public patches
+      - name: Grade patches on a fresh machine
         run: python3 controller/grade.py
+      - name: Preserve independent verdicts and build logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: grades
+          path: graded/
