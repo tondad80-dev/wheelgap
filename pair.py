@@ -43,7 +43,9 @@ def execute(arm):
     try:
         until=time.monotonic()+80
         while subprocess.run(["docker","exec","inference","python3","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:19357/health',timeout=2).read()"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
-            if time.monotonic()>until:
+            state = subprocess.run(["docker","inspect","--format","{{.State.Status}}","inference"],capture_output=True,text=True)
+            if state.stdout.strip() != "running" or time.monotonic()>until:
+                subprocess.run(["docker","logs","--tail","45","inference"])
                 raise RuntimeError("local model did not become ready")
             time.sleep(1)
         flags=["run","--name","coding-agent","--network","container:inference",*guard,*sandbox,
