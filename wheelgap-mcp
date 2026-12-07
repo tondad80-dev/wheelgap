@@ -1,0 +1,3 @@
+#!/bin/sh
+export PYTHONPATH=/mcp
+exec python3 -m wheelgap.mcp
