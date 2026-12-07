@@ -1,0 +1,50 @@
+name: ARM64 reference builds for the vlrggapi case
+
+on:
+  push:
+    branches:
+      - bench/899-reference-ci
+
+permissions: {}
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - name: Fetch the public verifier and reference revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q verifier
+          git -C verifier fetch -q --depth=1 https://github.com/tondad80-dev/wheelgap.git ba8dcb13598020afe87569723ebeb5d492e3f7af
+          git -C verifier checkout -q FETCH_HEAD -- scripts/agent-bench
+          git init -q upstream
+          git -C upstream fetch -q --depth=1 https://github.com/axsddlr/vlrggapi.git \
+            3c85851454e18eb70a73822133c40e6b62c639c0 \
+            b29fb2f945632c785a66cd2ddb8a9d3ca4b20fb5 \
+            84d3f4764bf1f64be5efc0370d1c1113906c6144
+          for sha in 3c85851454e18eb70a73822133c40e6b62c639c0 b29fb2f945632c785a66cd2ddb8a9d3ca4b20fb5 84d3f4764bf1f64be5efc0370d1c1113906c6144; do
+            mkdir "$sha"
+            git -C upstream archive "$sha" | tar -x -C "$sha"
+          done
+      - name: Verify that the two negative controls fail at a package build
+        shell: bash
+        run: |
+          set -euo pipefail
+          for sha in 3c85851454e18eb70a73822133c40e6b62c639c0 b29fb2f945632c785a66cd2ddb8a9d3ca4b20fb5; do
+            pattern='(selectolax|pydantic-core)'
+            if [[ "$sha" == b29fb* ]]; then pattern='pydantic-core'; fi
+            if docker build --platform linux/arm64 --no-cache --progress=plain --target production \
+              -f verifier/scripts/agent-bench/cases/vlrggapi-232/verify.Dockerfile "$sha" > "$sha.log" 2>&1; then
+              echo "Unexpected production install success on $sha"
+              exit 1
+            fi
+            tail -80 "$sha.log"
+            grep -Ei "failed to build.*$pattern" "$sha.log"
+          done
+      - name: Build and verify the integrated release and all 13 application tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 verifier/scripts/agent-bench/bench.py verify 84d3f4764bf1f64be5efc0370d1c1113906c6144
