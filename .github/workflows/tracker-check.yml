@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tondad80-dev/tracker
-          ref: 5cf22c35cec6ed9adfb5cbf3f8f9f983b41a8c93
+          ref: 966796fce662f1e6ab44a65b8212d18ee33f6493
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
