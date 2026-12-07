@@ -11,6 +11,7 @@ from pathlib import Path
 
 MODEL = "local/wheel-bench"
 LIMIT_SECONDS = 900
+KEEP_ENV = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TERM")
 
 
 def configuration(arm):
@@ -77,8 +78,9 @@ def run(arm, prompt, workspace):
     with tempfile.TemporaryDirectory() as tmp:
         settings = Path(tmp) / "opencode.json"
         settings.write_text(json.dumps(configuration(arm)), encoding="utf-8")
-        env = {
-            **os.environ,
+        # Only what OpenCode needs: nothing else from the controller's environment (a token, say) reaches the agent.
+        env = {key: os.environ[key] for key in KEEP_ENV if key in os.environ}
+        env |= {
             "OPENCODE_CONFIG": str(settings),
             "OPENCODE_DISABLE_MODELS_FETCH": "true",
             "OPENCODE_DISABLE_AUTOUPDATE": "true",

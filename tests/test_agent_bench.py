@@ -23,8 +23,9 @@ def test_paired_inputs_have_no_history_and_are_independent(tmp_path, monkeypatch
     git = ["git", "-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.org"]
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-qm", "start"], check=True)
-    start = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
-    monkeypatch.setitem(bench.CASE, "start", start)
+    # The start is pinned by its tree, so a commit that's gone (an old pull request merge) can be rebuilt.
+    start = subprocess.check_output([*git, "rev-parse", "HEAD^{tree}"], text=True).strip()
+    monkeypatch.setitem(bench.CASE, "start_tree", start)
     (repo / "main.py").write_text("later fix", encoding="utf-8")
     subprocess.run([*git, "commit", "-qam", "fixed"], check=True)
 
@@ -111,3 +112,21 @@ def test_local_opencode_kills_the_run_at_the_deadline(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setattr(adapter, "LIMIT_SECONDS", 0.05)
     assert adapter.run("control", "inspect the fixture", tmp_path) == 124
+
+
+def test_local_opencode_gets_only_the_environment_it_needs(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("bench_opencode", SCRIPT.with_name("run_opencode.py"))
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    if not hasattr(adapter.os, "killpg"):
+        pytest.skip("The local adapter runs in a Linux sandbox")
+    seen = tmp_path / "env.txt"
+    wrapper = tmp_path / "opencode"
+    wrapper.write_text(f"#!/bin/sh\n/usr/bin/env > '{seen}'\n", encoding="utf-8")
+    wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("GH_TOKEN", "controller-secret")
+    assert adapter.run("control", "inspect the fixture", tmp_path) == 0
+    names = {line.split("=", 1)[0] for line in seen.read_text(encoding="utf-8").splitlines()}
+    assert "GH_TOKEN" not in names
+    assert {"PATH", "OPENCODE_CONFIG"} <= names

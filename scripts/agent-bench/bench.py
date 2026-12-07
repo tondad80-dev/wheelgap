@@ -26,10 +26,11 @@ def schedule():
             yield f"{pair}-{arm}"
 
 
-def export_source(repo, revision, dest):
-    # The pinned Git tree is public. Agents receive neither its history nor the verifier.
+def export_source(repo, tree, dest):
+    # The pinned Git tree is public, and its SHA pins every file in it. Agents receive neither its history nor the
+    # verifier.
     with tempfile.TemporaryFile() as output:
-        subprocess.run(["git", "-C", repo, "archive", revision, "--", *INPUTS], stdout=output, check=True)
+        subprocess.run(["git", "-C", repo, "archive", tree, "--", *INPUTS], stdout=output, check=True)
         output.seek(0)
         with tarfile.open(fileobj=output) as tree:
             tree.extractall(dest, filter="data")
@@ -41,7 +42,7 @@ def prepare(repo, out):
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         tmp = Path(tmp)
         source = tmp / "source"
-        export_source(repo, CASE["start"], source)
+        export_source(repo, CASE["start_tree"], source)
         runs = tmp / "runs"
         for name in schedule():
             run = runs / name

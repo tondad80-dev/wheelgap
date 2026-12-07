@@ -4,11 +4,12 @@ The first case is the ARM64 Alpine build of [axsddlr/vlrggapi#232](https://githu
 
 ## Prepare the six runs
 
-Use Python 3.12+, Git and a directory outside both repositories. The initial failing revision is a historical pull-request merge commit. Fetch its SHA explicitly.
+Use Python 3.12+, Git 2.38+ and a directory outside both repositories. The failing starting point is the merge commit GitHub made for the pull request (`3c85851454e1`), and GitHub has since dropped it. `case.json` pins its tree instead (`start_tree`), which `bench.py prepare` exports. Rebuild that tree from the two commits GitHub keeps, the base branch and the pull request's head. `merge-tree` must print `0200ae264de54a80aa6e4d36401fbbab2a687635`.
 
 ```sh
 git init /tmp/vlrggapi-source
-git -C /tmp/vlrggapi-source fetch --depth 1 https://github.com/axsddlr/vlrggapi.git 3c85851454e18eb70a73822133c40e6b62c639c0
+git -C /tmp/vlrggapi-source fetch https://github.com/axsddlr/vlrggapi.git 61a77c8098cfe63e2cb57c14e0152e00b4df4021 refs/pull/232/head
+git -C /tmp/vlrggapi-source merge-tree --write-tree 61a77c8098cfe63e2cb57c14e0152e00b4df4021 ea2ccb5d588dd464c9126686661d4108aa0b8646
 python scripts/agent-bench/bench.py prepare /tmp/vlrggapi-source /tmp/vlrggapi-runs
 python scripts/agent-bench/bench.py report /tmp/vlrggapi-runs
 ```
@@ -21,7 +22,7 @@ Set the same hard limits on both arms before starting, **900 seconds and USD 0.3
 
 The included adapter runs OpenCode 1.19.6 inside an already isolated Linux sandbox. Start a fresh llama.cpp b7012 server on its loopback interface at port 19357 for each run. Load the official Qwen2.5-Coder-3B-Instruct Q4_K_M weights (revision `f74adce6aa16316c625447af059dbebe4983757c`, file SHA256 `724fb256bec1ff062b2f65e4569e871ad2e95ab2a3989723d1769c54294730b7`). Use the model alias `wheel-bench`, Jinja tool templates, 16,384 tokens of context and three CPU threads. The three pairs can run concurrently in separate three-CPU allocations. Run the two arms within each allocation sequentially. Use the same seed for both arms of a pair, in pair order 173, 271 and 419.
 
-Give the sandbox uv 0.11.7, the coding agent, a fresh home and the source workspace. Restrict its network access to the local inference endpoint and the public PyPI index and file hosts. Install the tested `wheelgap-mcp` executable only for the treatment. From outside the sandbox, capture the adapter's JSON event stream, its exit code and wall time. Invoke this command inside it, substituting `wheelgap` for `control` in the treatment:
+Give the sandbox uv 0.11.7, the coding agent, a fresh home and the source workspace. Restrict its network access to the local inference endpoint and the public PyPI index and file hosts. OpenCode loads its model provider, the npm package `@ai-sdk/openai-compatible`, at startup, and with the network limited to PyPI it can't download it. Install it in the sandbox image beforehand at a pinned version, and record that version with the run. The adapter passes the agent only `PATH`, `HOME`, `TMPDIR`, the locale, `TERM` and its own OpenCode settings, so nothing else from the controller's environment reaches it. Install the tested `wheelgap-mcp` executable only for the treatment. From outside the sandbox, capture the adapter's JSON event stream, its exit code and wall time. Invoke this command inside it, substituting `wheelgap` for `control` in the treatment:
 
 ```sh
 python /tools/run_opencode.py control /input/prompt.txt /project
@@ -40,6 +41,16 @@ Use a disposable Docker BuildKit builder that can execute Linux ARM64. The verif
 Review the submitted diff against the starting tree for upstream release use, vendored code and changes that bypass the task. Record a fix only when the target build and tests pass, the release review passes and both limits were observed. Accept equivalent release-based fixes. If a valid repair needs a different Dockerfile, record it for manual assessment on the same target. Referee or infrastructure failures belong in the run summary.
 
 Write a controller-owned `result.json` next to that run's `prompt.txt`. Required fields are `outcome` (fixed, failed, timeout, budget or error), `turns`, `seconds`, `usd` and `summary`. Use JSON null for unavailable measurements. For a fixed run include `verified: true` and `upstream_releases: true`. The report command prints every planned row, including those still pending.
+
+## What the first run shows
+
+The run in [#987](https://github.com/wheelgap/wheelgap/pull/987) doesn't measure wheelgap. It shows that the harness works: six fresh workspaces, paired arms, the deadline and the ARM64 verifier. Both arms fixed nothing (0 of 6 each), for reasons that have nothing to do with wheelgap:
+
+- The model was Qwen2.5-Coder-3B at Q4, with 12 steps and 768 output tokens per response, which is too small for this repair.
+- The shell allowlist denies `uv sync` and `pip`, so neither arm could run the install to check a fix.
+- wheelgap rejects a patch-level Python such as `3.15.0`, which the prompt names, so every MCP call that passed it failed. Choosing the patch release is tracked in [#638](https://github.com/wheelgap/wheelgap/issues/638). Until then, the MCP arm starts with that handicap.
+
+A run that measures wheelgap needs an agent and model that people use for this work, and an allowlist that lets both arms run the install.
 
 ## Reference observations
 
