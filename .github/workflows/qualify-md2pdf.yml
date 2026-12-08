@@ -1,0 +1,69 @@
+name: Qualify the md2pdf Python 3.15 case
+on:
+  push:
+    branches: [bench/899-md2pdf-qualification]
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Fetch immutable public source and comparison inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=10b0deddfd56792b1f4347237ab0dc702cd22d58
+          later=b49acf6fad7c0028dea0706a1c3f85e7e921fb24
+          git init -q upstream
+          git -C upstream fetch -q --no-tags --depth=1 https://github.com/jmaupetit/md2pdf.git "$start" "$later"
+          test "$(git -C upstream rev-parse "$start^{tree}")" = 6fd3fbcc59c08b0a6b8b34e1b42b01f64b817862
+          git init -q proof
+          git -C proof fetch -q --no-tags --depth=1 https://github.com/tondad80-dev/wheelgap.git "$GITHUB_SHA"
+          git -C proof show FETCH_HEAD:checks/qualify-md2pdf.Dockerfile > qualify.Dockerfile
+          for name in broken corrected original-tests; do
+            mkdir "$name"
+            git -C upstream archive "$start" | tar -xf - -C "$name"
+          done
+          mkdir later
+          git -C upstream archive "$later" | tar -xf - -C later
+          git -C proof show FETCH_HEAD:checks/md2pdf-213.lock > corrected/uv.lock
+          cp later/pyproject.toml later/uv.lock original-tests/
+          echo 'a4d260cdf2eb0ba0d6c831acf31fcd237f8d209956772f1f05d5a3fe1e74f635  broken/uv.lock' | sha256sum --check
+          echo 'cb730014c8bf986649789220263e1c3c23b3c42446d1c453d87d1ff9109c164c  corrected/uv.lock' | sha256sum --check
+          diff -qr --exclude=uv.lock broken corrected
+      - name: Verify the original install fails building a dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          if docker build --platform linux/amd64 --progress=plain --target dependencies -f qualify.Dockerfile broken > broken.log 2>&1; then
+            echo 'Unexpectedly installed the original locked dependencies'
+            exit 1
+          fi
+          tail -70 broken.log
+          grep -E 'Failed to build .*(librt|cffi|watchfiles|markupsafe|pyyaml|pillow)' broken.log
+      - name: Verify the lock-only repair against all original tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --progress=plain --target verify -f qualify.Dockerfile corrected 2>&1 | tee corrected.log
+          grep -E '27 passed' corrected.log
+      - name: Verify the later maintainer revision with its own tests on the same target
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --progress=plain --target verify -f qualify.Dockerfile later 2>&1 | tee later.log
+          grep -E '27 passed' later.log
+      - name: Check why the later dependency files alone do not satisfy the original suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          if docker build --platform linux/amd64 --progress=plain --target verify -f qualify.Dockerfile original-tests > original-tests.log 2>&1; then
+            echo 'Expected the original CLI assertions to detect the changed error messages'
+            exit 1
+          fi
+          tail -65 original-tests.log
+          grep -F 'FAILED tests/test_cli.py::test_command_raise_error_when_markdown_input_file_does_not_exists' original-tests.log
+          grep -F 'FAILED tests/test_cli.py::test_command_raise_error_when_stylesheet_does_not_exists' original-tests.log
+          grep -E '2 failed, 25 passed' original-tests.log
