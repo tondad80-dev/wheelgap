@@ -1,0 +1,49 @@
+name: Complete the retained Alpine dependency patch with the two upstream parser imports
+on:
+  push:
+    branches: [bench/899-vlrggapi-completed-repair]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - name: Restore the original public tree and independent verifier
+        run: |
+          set -euo pipefail
+          git init -q verifier
+          git -C verifier fetch -q --depth=1 https://github.com/wheelgap/wheelgap.git a3f2d0ba73d7609ac20a5e4b257fa0a5652b1cf3
+          git -C verifier checkout -q FETCH_HEAD -- scripts/agent-bench
+          git init -q upstream
+          git -C upstream fetch -q https://github.com/axsddlr/vlrggapi.git 61a77c8098cfe63e2cb57c14e0152e00b4df4021 ea2ccb5d588dd464c9126686661d4108aa0b8646 84d3f4764bf1f64be5efc0370d1c1113906c6144
+          start=$(git -C upstream merge-tree --write-tree 61a77c8098cfe63e2cb57c14e0152e00b4df4021 ea2ccb5d588dd464c9126686661d4108aa0b8646)
+          test "$start" = 0200ae264de54a80aa6e4d36401fbbab2a687635
+          python3 verifier/scripts/agent-bench/bench.py prepare upstream runs
+          git init -q proof
+          git -C proof fetch -q --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git -C proof show FETCH_HEAD:checks/vlrggapi-232-completed.patch > finished.patch
+          echo 'f75d4771f25e9b1d1fc92317c06a1e638b222a800b5bc4e2e7bfbb83214f7569  finished.patch' | sha256sum --check
+      - name: Verify the two dependency files are the retained agent submission and the source edits match upstream
+        run: |
+          set -euo pipefail
+          work="$PWD/runs/2-wheelgap/workspace"
+          git init -q "$work"
+          git -C "$work" apply "$PWD/finished.patch"
+          test "$(git -C "$work" hash-object pyproject.toml)" = 2e109858dc8959ea8a7034f11c61acdea551c58b
+          test "$(git -C "$work" hash-object uv.lock)" = 8fbc4d085b2b15e606397468e69d9fe22539e245
+          for file in utils/html_parsers.py utils/pagination.py; do
+            test "$(git -C "$work" hash-object "$file")" = "$(git -C upstream rev-parse "84d3f4764bf1f64be5efc0370d1c1113906c6144:$file")"
+          done
+      - name: Run the locked install and all 13 protected tests on native Alpine ARM64
+        run: |
+          set -euo pipefail
+          python3 verifier/scripts/agent-bench/bench.py verify runs/2-wheelgap/workspace > finished.log 2>&1 || { tail -100 finished.log; exit 1; }
+          grep -E '[[:space:]]13 passed' finished.log
+      - name: Keep the application repair and independent verdict
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: post-trial-completed-repair
+          path: |
+            finished.patch
+            finished.log
