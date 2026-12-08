@@ -11,6 +11,9 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --extra cli --extra latex --locked --no-install-project --no-editable
 
 FROM dependencies AS verify
+# The original PDF text tests extract a waving-hand character from the rendered document.
+RUN apt-get update && apt-get install -y --no-install-recommends fontconfig fonts-noto-color-emoji \
+    && rm -rf /var/lib/apt/lists/* && fc-list ':charset=1f44b' | grep -q 'Noto Color Emoji'
 COPY . .
 RUN uv sync --extra cli --extra latex --locked --no-editable
 RUN --network=none .venv/bin/python -m pytest -q
