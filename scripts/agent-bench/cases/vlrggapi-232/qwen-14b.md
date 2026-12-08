@@ -53,3 +53,5 @@ The live server received 14 calls. Four returned the target list and one correct
 This result covers one real installation failure, one 14B model and three pairs with working MCP transport. It establishes neither an overall advantage nor an overall disadvantage for Wheelgap. The agent repeatedly copied the patch version from the task into the tool, and even a valid wheel on the wrong Python and libc did not repair the requested target.
 
 [Checksummed evidence for all six corrected attempts](https://github.com/tondad80-dev/wheelgap/blob/1d7e7855eb587f820cd406eb15ca0152b027b472/evidence/vlrggapi-14b-dispatch.zip), SHA256 `eb412ae190195dfde540fd9ac21baad71be1dc0a198015ca700bb506396a0626`. The archive includes the model responses, returned observations, submitted patches, termination records, independent grades and the original artifact digests.
+
+[Three fresh pairs after exact Python patch support](post-638.md) include a native production install that passed and the independent application verdict.

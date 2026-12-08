@@ -2,6 +2,8 @@
 
 The first case is the ARM64 Alpine build of [axsddlr/vlrggapi#232](https://github.com/axsddlr/vlrggapi/pull/232). It asks whether access to wheelgap's MCP server changes a coding agent's ability to repair a dependency install after a Python upgrade. The unit of observation is one fresh agent session. Three pairs use the same starting files and prompt.
 
+The [Alpine rerun after #1001](cases/vlrggapi-232/post-638.md) records all six attempts. One treatment patch installed on Alpine. It passed the application tests after two upstream import changes were added outside the timed trial.
+
 The [md2pdf Debian amd64 case](cases/md2pdf-213/README.md) is a separate, unscored experiment. Its 3.15 upgrade was closed without merging. All six sessions use its 27 original tests.
 
 ## Prepare the six runs
