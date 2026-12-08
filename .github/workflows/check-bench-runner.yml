@@ -1,0 +1,65 @@
+name: Reproduce the exact-target MCP calls and the submitted md2pdf verifier
+on:
+  push:
+    branches: [bench/899-md2pdf-runner-check]
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      CANDIDATE: 10c959593b2ec14fde0db30ecbeebe5cbd466e47
+      MCP: a3f2d0ba73d7609ac20a5e4b257fa0a5652b1cf3
+      RELEASE: 67d400249a583f7b53fb2d4c4fdd60e0ae0f6c94
+      CONTROLLER: 2d467448cda4b17018451e561a37ae0583aab6d3
+      REFERENCE: b289654540672c1dbe4dacf838b34ca8f7e75a25
+    steps:
+      - name: Fetch immutable public sources
+        run: |
+          set -euo pipefail
+          for pair in "public $MCP" "released $RELEASE" "candidate $CANDIDATE" "controller $CONTROLLER" "ref $REFERENCE" "proof $GITHUB_SHA"; do
+            read -r name sha <<< "$pair"
+            git init -q "$name"
+            repo="tondad80-dev/wheelgap"
+            if [[ "$name" == public || "$name" == released ]]; then repo="wheelgap/wheelgap"; fi
+            git -C "$name" fetch -q --depth=1 "https://github.com/$repo.git" "$sha"
+            git -C "$name" checkout -q --detach FETCH_HEAD
+          done
+          git init -q md && git -C md fetch -q --depth=1 https://github.com/jmaupetit/md2pdf.git 10b0deddfd56792b1f4347237ab0dc702cd22d58
+          git -C md checkout -q --detach FETCH_HEAD
+          git init -q vlr && git -C vlr fetch -q https://github.com/axsddlr/vlrggapi.git 61a77c8098cfe63e2cb57c14e0152e00b4df4021 ea2ccb5d588dd464c9126686661d4108aa0b8646
+          tree=$(git -C vlr merge-tree --write-tree 61a77c8098cfe63e2cb57c14e0152e00b4df4021 ea2ccb5d588dd464c9126686661d4108aa0b8646)
+          test "$tree" = 0200ae264de54a80aa6e4d36401fbbab2a687635
+          git -C vlr show "$tree:uv.lock" > vlr/uv.lock
+          curl --fail --location --silent --show-error https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl -o packaging-26.3-py3-none-any.whl
+          echo 'd7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c  packaging-26.3-py3-none-any.whl' | sha256sum --check
+          python3 -m venv venv
+          venv/bin/python -m pip install --no-index packaging-26.3-py3-none-any.whl
+      - name: Replay the same offline MCP calls on both versions
+        run: venv/bin/python proof/checks/compare-exact-mcp.py
+      - name: Verify the original install fails using the proposed runner
+        run: |
+          set -euo pipefail
+          bench=candidate/scripts/agent-bench/bench.py
+          venv/bin/python "$bench" prepare md inputs --case md2pdf-213
+          if venv/bin/python "$bench" verify inputs/1-control/workspace --case md2pdf-213 --source md > baseline.log 2>&1; then
+            echo 'Unexpectedly installed unchanged dependencies'; exit 1
+          fi
+          grep -E 'Failed to build .*(librt|cffi|watchfiles|markupsafe|pyyaml|pillow)' baseline.log | tail -3
+      - name: Verify the independent lock against all 27 original tests using the proposed runner
+        run: |
+          set -euo pipefail
+          cp ref/checks/md2pdf-213.lock inputs/1-wheelgap/workspace/uv.lock
+          venv/bin/python candidate/scripts/agent-bench/bench.py verify inputs/1-wheelgap/workspace --case md2pdf-213 --source md > repair.log 2>&1 || { tail -100 repair.log; exit 1; }
+          grep -E '[[:space:]]27 passed' repair.log
+      - name: Keep the four MCP replies and native build logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact-target-replay
+          path: |
+            mcp-comparison.json
+            baseline.log
+            repair.log
