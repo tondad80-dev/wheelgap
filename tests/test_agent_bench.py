@@ -130,3 +130,57 @@ def test_local_opencode_gets_only_the_environment_it_needs(tmp_path, monkeypatch
     names = {line.split("=", 1)[0] for line in seen.read_text(encoding="utf-8").splitlines()}
     assert "GH_TOKEN" not in names
     assert {"PATH", "OPENCODE_CONFIG"} <= names
+
+
+def test_md2pdf_grades_dependencies_against_the_pinned_original_tree(tmp_path, monkeypatch):
+    repo = tmp_path / "source"
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_app.py").write_text("def test_app(): pass\n", encoding="utf-8")
+    project = (
+        '[project]\nname = "md2pdf"\ndependencies = ["markdown>=3"]\n'
+        '[project.optional-dependencies]\ncli = ["typer>=1"]\nlatex = []\n'
+        '[dependency-groups]\ndev = ["pytest>=8"]\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
+    )
+    (repo / "pyproject.toml").write_text(project, encoding="utf-8")
+    lock = '[[package]]\nname = "md2pdf"\nsource = { editable = "." }\n'
+    (repo / "uv.lock").write_text(lock, encoding="utf-8")
+    git = ["git", "-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.org"]
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-qm", "source"], check=True)
+    tree = subprocess.check_output([*git, "rev-parse", "HEAD^{tree}"], text=True).strip()
+    monkeypatch.setitem(bench.MD2PDF, "start_tree", tree)
+    (repo / "tests/test_app.py").write_text("later upstream tests", encoding="utf-8")
+    runs = tmp_path / "runs"
+    bench.prepare(repo, runs, bench.MD2PDF)
+    work = runs / "1-wheelgap/workspace"
+    assert (runs / "1-wheelgap/prompt.txt").read_text(encoding="utf-8").strip() == bench.MD2PDF["prompt"]
+    assert not list(runs.rglob(".git"))
+    assert {row.name for row in runs.iterdir()} == set(bench.schedule())
+    (work / "pyproject.toml").write_text(project.replace("markdown>=3", "markdown>=4"), encoding="utf-8")
+    (work / "uv.lock").write_text(
+        lock + '\n[[package]]\nname = "markdown"\nsource = { registry = "https://pypi.org/simple" }\n', encoding="utf-8"
+    )
+    (work / "new-test.py").write_text("extra file outside the baseline", encoding="utf-8")
+    original_run = subprocess.run
+    builds = []
+
+    def inspect_build(cmd, **kwargs):
+        if cmd[0] != "docker":
+            return original_run(cmd, **kwargs)
+        builds.append(cmd)
+        assert "--platform=linux/amd64" in cmd
+        assert (cmd[-1] / "tests/test_app.py").read_text(encoding="utf-8") == "def test_app(): pass\n"
+        assert not (cmd[-1] / "new-test.py").exists()
+        assert (cmd[-1] / "uv.lock").read_bytes() == (work / "uv.lock").read_bytes()
+
+    monkeypatch.setattr(subprocess, "run", inspect_build)
+    bench.verify_md2pdf(work, repo)
+    (work / "pyproject.toml").write_text(project.replace('["tests"]', '["other"]'), encoding="utf-8")
+    with pytest.raises(ValueError, match="test settings"):
+        bench.verify_md2pdf(work, repo)
+    (work / "pyproject.toml").write_text(project, encoding="utf-8")
+    (work / "tests/test_app.py").write_text("changed suite", encoding="utf-8")
+    with pytest.raises(ValueError, match="Original file changed"):
+        bench.verify_md2pdf(work, repo)
+    assert len(builds) == 1

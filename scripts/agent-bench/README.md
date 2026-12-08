@@ -2,6 +2,8 @@
 
 The first case is the ARM64 Alpine build of [axsddlr/vlrggapi#232](https://github.com/axsddlr/vlrggapi/pull/232). It asks whether access to wheelgap's MCP server changes a coding agent's ability to repair a dependency install after a Python upgrade. The unit of observation is one fresh agent session. Three pairs use the same starting files and prompt.
 
+The [md2pdf Debian amd64 case](cases/md2pdf-213/README.md) is a separate, unscored experiment. Its 3.15 upgrade was closed without merging. All six sessions use its 27 original tests.
+
 ## Prepare the six runs
 
 Use Python 3.12+, Git 2.38+ and a directory outside both repositories. The failing starting point is the merge commit GitHub made for the pull request (`3c85851454e1`), and GitHub has since dropped it. `case.json` pins its tree instead (`start_tree`), which `bench.py prepare` exports. Rebuild that tree from the two commits GitHub keeps, the base branch and the pull request's head. `merge-tree` must print `0200ae264de54a80aa6e4d36401fbbab2a687635`.

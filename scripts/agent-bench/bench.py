@@ -1,4 +1,4 @@
-"""Prepare, verify and report the paired vlrggapi packaging experiment."""
+"""Prepare, verify and report paired Python packaging experiments."""
 
 import argparse
 import hashlib
@@ -15,6 +15,9 @@ from urllib.parse import urlsplit
 
 CASE_DIR = Path(__file__).resolve().parent / "cases" / "vlrggapi-232"
 CASE = json.loads((CASE_DIR / "case.json").read_text(encoding="utf-8"))
+MD2PDF_DIR = CASE_DIR.parent / "md2pdf-213"
+MD2PDF = json.loads((MD2PDF_DIR / "case.json").read_text(encoding="utf-8"))
+CASES = {CASE_DIR.name: CASE, MD2PDF_DIR.name: MD2PDF}
 APP_DIRS = ("api", "models", "routers", "utils")
 INPUTS = (*APP_DIRS, "main.py", "pyproject.toml", "uv.lock", "Dockerfile", "pytest.ini", "tests", "LICENSE")
 ARMS = ("control", "wheelgap")
@@ -26,28 +29,28 @@ def schedule():
             yield f"{pair}-{arm}"
 
 
-def export_source(repo, tree, dest):
+def export_source(repo, tree, dest, inputs=INPUTS):
     # The pinned Git tree is public, and its SHA pins every file in it. Agents receive neither its history nor the
     # verifier.
     with tempfile.TemporaryFile() as output:
-        subprocess.run(["git", "-C", repo, "archive", tree, "--", *INPUTS], stdout=output, check=True)
+        subprocess.run(["git", "-C", repo, "archive", tree, "--", *inputs], stdout=output, check=True)
         output.seek(0)
         with tarfile.open(fileobj=output) as tree:
             tree.extractall(dest, filter="data")
 
 
-def prepare(repo, out):
+def prepare(repo, out, case=CASE):
     if out.exists():
         raise ValueError(f"{out} already exists. Use a fresh directory for a new experiment.")
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         tmp = Path(tmp)
         source = tmp / "source"
-        export_source(repo, CASE["start_tree"], source)
+        export_source(repo, case["start_tree"], source, case.get("inputs", INPUTS))
         runs = tmp / "runs"
         for name in schedule():
             run = runs / name
             shutil.copytree(source, run / "workspace")
-            (run / "prompt.txt").write_text(CASE["prompt"] + "\n", encoding="utf-8")
+            (run / "prompt.txt").write_text(case["prompt"] + "\n", encoding="utf-8")
         runs.rename(out)
 
 
@@ -60,9 +63,13 @@ def validate_project(workspace):
     project = tomllib.loads((workspace / "pyproject.toml").read_text(encoding="utf-8"))
     if project.get("tool", {}).get("uv") != {"package": False}:
         raise ValueError("Review changes to the upstream uv source configuration before scoring.")
+    validate_release_lock(workspace, "vlrggapi", {"virtual": "."})
+
+
+def validate_release_lock(workspace, local_name, local_source):
     lock = tomllib.loads((workspace / "uv.lock").read_text(encoding="utf-8"))
     for package in lock["package"]:
-        if package["name"] == "vlrggapi" and package["source"] == {"virtual": "."}:
+        if package["name"] == local_name and package["source"] == local_source:
             continue
         if package["source"] != {"registry": "https://pypi.org/simple"}:
             raise ValueError(f"Expected a PyPI release for {package['name']}")
@@ -92,6 +99,62 @@ def verify(workspace):
         validate_project(context)
         subprocess.run(
             ["docker", "build", "--no-cache", "--platform=linux/arm64", "-f", CASE_DIR / "verify.Dockerfile", context],
+            check=True,
+        )
+
+
+def dependency_names(project):
+    """Retain the complete project configuration except the bounds of named release dependencies."""
+    # Imported only for this case. The original fixture and the report command use only the standard library.
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    groups = [project["project"]["dependencies"], *project["project"]["optional-dependencies"].values()]
+    groups.extend(project["dependency-groups"].values())
+    for group in groups:
+        names = []
+        for value in group:
+            if not isinstance(value, str):
+                raise ValueError(f"Expected a release requirement, got {value!r}")
+            requirement = Requirement(value)
+            if requirement.url:
+                raise ValueError(f"Expected a published release for {requirement.name}")
+            names.append((canonicalize_name(requirement.name), sorted(requirement.extras), str(requirement.marker)))
+        group[:] = sorted(names)
+    return project
+
+
+def verify_md2pdf(workspace, repo):
+    # Rebuild from the original tree on the controller. Only the two submitted dependency files enter the build.
+    with tempfile.TemporaryDirectory() as tmp:
+        context = Path(tmp)
+        export_source(repo, MD2PDF["start_tree"], context, MD2PDF["inputs"])
+        original = tomllib.loads((context / "pyproject.toml").read_text(encoding="utf-8"))
+        for tracked in context.rglob("*"):
+            if not tracked.is_file():
+                continue
+            path = tracked.relative_to(context)
+            candidate = workspace / path
+            if candidate.is_symlink() or candidate.resolve() != workspace.resolve() / path:
+                raise ValueError(f"Unexpected symlink for {path}")
+            if str(path) in ("pyproject.toml", "uv.lock"):
+                shutil.copyfile(candidate, tracked)
+            elif not candidate.is_file() or candidate.read_bytes() != tracked.read_bytes():
+                raise ValueError(f"Original file changed: {path}")
+        proposed = tomllib.loads((context / "pyproject.toml").read_text(encoding="utf-8"))
+        if dependency_names(original) != dependency_names(proposed):
+            raise ValueError("Keep the original dependencies, build configuration and test settings")
+        validate_release_lock(context, "md2pdf", {"editable": "."})
+        subprocess.run(
+            [
+                "docker",
+                "build",
+                "--no-cache",
+                "--platform=linux/amd64",
+                "-f",
+                MD2PDF_DIR / "verify.Dockerfile",
+                context,
+            ],
             check=True,
         )
 
@@ -144,13 +207,21 @@ def main():
     setup.add_argument("runs", type=Path)
     check = commands.add_parser("verify", help="build and test a stopped agent's workspace")
     check.add_argument("workspace", type=Path)
+    for command in (setup, check):
+        command.add_argument("--case", choices=CASES, default=CASE_DIR.name)
+    check.add_argument("--source", type=Path, help="local Git repository with the pinned md2pdf tree")
     show = commands.add_parser("report", help="show all six planned runs, including gaps")
     show.add_argument("runs", type=Path)
     args = parser.parse_args()
     if args.action == "prepare":
-        prepare(args.repo, args.runs)
+        prepare(args.repo, args.runs, CASES[args.case])
     elif args.action == "verify":
-        verify(args.workspace)
+        if args.case == MD2PDF_DIR.name:
+            if args.source is None:
+                parser.error("md2pdf verification requires --source pointing at its original Git repository")
+            verify_md2pdf(args.workspace, args.source)
+        else:
+            verify(args.workspace)
     else:
         report(args.runs)
 
