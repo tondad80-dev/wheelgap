@@ -5,13 +5,24 @@ url=https://huggingface.co/Qwen/Qwen2.5-Coder-14B-Instruct-GGUF/resolve/d0a692ef
 curl --fail --location --retry 2 --silent --show-error --output weights.gguf "$url"
 printf '%s  weights.gguf\n' "$sha" | sha256sum --check
 chmod +x llama-server
-docker build --quiet --platform linux/arm64 -t target controller
+case_name=${1:-vlrggapi}
+platform=linux/arm64
+arch=aarch64
+python_version=3.15.0
+dockerfile=controller/Dockerfile
+if [[ "$case_name" == md2pdf ]]; then
+  platform=linux/amd64
+  arch=x86_64
+  python_version=3.15.2
+  dockerfile=controller/md-target.Dockerfile
+fi
+docker build --quiet --platform "$platform" -f "$dockerfile" -t target controller
 docker network create --internal private
 docker run -d --name packages --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --read-only target python /opt/pypi_proxy.py
 docker network connect --alias packages private packages
-docker run --rm --network private --read-only --tmpfs /tmp -e HTTPS_PROXY=http://packages:3128 target sh -ec '
-  test "$(uname -m)" = aarch64
-  python -c "import sys; assert sys.version_info[:3] == (3,15,0)"
+docker run --rm --network private --read-only --tmpfs /tmp -e EXPECT_ARCH="$arch" -e EXPECT_PYTHON="$python_version" -e HTTPS_PROXY=http://packages:3128 target sh -ec '
+  test "$(uname -m)" = "$EXPECT_ARCH"
+  test "$(python -c "import platform; print(platform.python_version())")" = "$EXPECT_PYTHON"
   uv --version
   mkdir /tmp/probe && cd /tmp/probe
   printf "[project]\nname=\"tool-probe\"\nversion=\"0.0.1\"\nrequires-python=\">=3.15\"\ndependencies=[\"packaging==26.3\"]\n" > pyproject.toml

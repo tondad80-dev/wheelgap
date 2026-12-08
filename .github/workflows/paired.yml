@@ -1,10 +1,10 @@
-name: Stronger-agent trials with MCP dispatch
+name: vlrggapi after exact Python support
 on:
   push:
-    branches: [bench/899-14b-dispatch]
+    branches: [bench/899-exact-python-pairs]
 permissions: {}
 env:
-  VERIFIER: 26e0ad934a560d19e9a7f5544bd87f9506febd66
+  VERIFIER: a3f2d0ba73d7609ac20a5e4b257fa0a5652b1cf3
 jobs:
   calibrate:
     runs-on: ubuntu-24.04-arm
